@@ -1,0 +1,18 @@
+Package: svixr
+Type: Package
+Title: Option-Implied SVIX, LVIX, and VIX-Style Measures
+Version: 1.0
+Date: 2023-12-03
+Author: Shuhua XIAO
+Maintainer: Shuhua XIAO <sydyx2016@163.com>
+Description: Computes option-implied lower-bound volatility and variance
+    measures from option cross-sections using moneyness-based implied
+    volatility interpolation, Black-Scholes repricing, and numerical
+    integration on a fixed grid.
+License: MIT + file LICENSE
+Imports:
+    Rcpp (>= 1.0.11)
+Suggests:
+    testthat (>= 3.0.0)
+LinkingTo: Rcpp, RcppArmadillo
+Config/testthat/edition: 3

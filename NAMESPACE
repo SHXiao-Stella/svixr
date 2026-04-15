@@ -1,0 +1,4 @@
+useDynLib(svixr, .registration=TRUE)
+importFrom(Rcpp, evalCpp)
+export(SVIX_cal)
+export(SVIX_reshape)
