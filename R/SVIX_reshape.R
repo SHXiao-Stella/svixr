@@ -44,6 +44,8 @@ SVIX_reshape <- function(result_data, include_components = FALSE)
     stop("No reshapeable measure columns found in result_data.")
   }
 
+  if (!nrow(result_data)) return(result_data[c("id", "date")])
+
   reshape_input <- result_data[c(key_cols, measure_cols)]
   day_values <- sort(unique(reshape_input$days))
 

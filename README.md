@@ -22,6 +22,15 @@ Implementation layers:
 - R handles data preparation, filtering, grouping, and reshaping.
 - C++/Rcpp handles interpolation, pricing, and numerical integration.
 
+#### Bug fixes (2026-12-22)
+
+**Recalculate earlier results if you processed multiple groups together or used a prior date’s rate curve.** Both fixes can change SVIX, LVIX, and VIX.
+
+- **IV extrapolation.** Merging rates could reorder quotes and cause the wrong IV to be used in either tail. Each group now uses the IV at its lowest and highest moneyness. For tied strikes, the default keeps the first input quote. With `drop_duplicate_mnes = FALSE`, interpolation and extrapolation both use the mean IV at that strike.
+- **Rate matching.** If the trade date is missing, the calculation now selects the latest prior curve regardless of row order and uses an exact maturity match before interpolating. An existing `option_data$rate` no longer conflicts with the rate from `zerodata`.
+- **Output.** Groups with fewer than four distinct strikes after filtering now retain their keys with `NA` measures. If no quotes pass the filter, the result is a zero-row data frame that can still be reshaped. IDs retain their original values and types.
+- **Input checks and pricing.** Invalid versions, grids, filters, maturities and volatility inputs now raise errors. Zero volatility is priced using the discounted payoff to avoid division by zero.
+
 ### 2. Measures
 
 Let:
@@ -382,6 +391,15 @@ The package includes `testthat` tests built on simulated data. These tests are i
 
 - R 层负责数据整理、过滤、分组和结果整形。
 - C++/Rcpp 层负责插值、定价和积分。
+
+#### 问题修复（2026-12-22）
+
+**如果之前批量计算过多组期权，或曾回退到历史利率曲线，建议重新计算。** 这两项修复都可能改变 SVIX、LVIX 和 VIX 的结果。
+
+- **隐含波动率外推。** 合并利率时，报价顺序可能改变，导致左右两端使用了错误的 IV。现在按组内最小和最大 `mnes` 选取对应的 IV。相同执行价的报价默认保留输入中的第一条。设置 `drop_duplicate_mnes = FALSE` 时，插值和外推都使用该执行价的平均 IV。
+- **利率匹配。** 交易日没有利率曲线时，现在选择最近的历史曲线，不受输入行顺序影响。优先使用期限完全匹配的利率，缺少该期限时再插值。`option_data` 中已有的 `rate` 列也不会再与 `zerodata` 提供的利率冲突。
+- **输出结果。** 筛选后若某组剩下的不同执行价不足 4 个，保留分组键，指标填为 `NA`。若整张表没有报价通过筛选，返回带列名且可转为宽表的零行数据框。标的 ID 保留原值和类型。
+- **输入检查与定价。** 对无效的版本参数、网格、筛选区间、到期天数和隐含波动率给出明确报错。波动率为零时，直接计算到期收益的折现值，避免除以零。
 
 ### 2. 指标定义
 

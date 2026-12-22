@@ -7,6 +7,7 @@
 
 double BlackScholes_call_cpp(double S0, double K, double r, double sigma, double T) 
 {
+    if (sigma == 0.0) return std::max(S0 - K * exp(-r * T), 0.0);
     double d1 = (log(S0 / K) + (r + std::pow(sigma, 2) / 2) * T) / (sigma * sqrt(T));
     double d2 = (log(S0 / K) + (r - std::pow(sigma, 2) / 2) * T) / (sigma * sqrt(T));
     double call = S0 * R::pnorm(d1, 0.0, 1.0, true, false) - K * exp(-r * T) * R::pnorm(d2, 0.0, 1.0, true, false);
@@ -15,6 +16,7 @@ double BlackScholes_call_cpp(double S0, double K, double r, double sigma, double
 
 double BlackScholes_put_cpp(double S0, double K, double r, double sigma, double T) 
 {
+    if (sigma == 0.0) return std::max(K * exp(-r * T) - S0, 0.0);
     double d1 = (log(S0 / K) + (r + std::pow(sigma, 2) / 2) * T) / (sigma * sqrt(T));
     double d2 = (log(S0 / K) + (r - std::pow(sigma, 2) / 2) * T) / (sigma * sqrt(T));
     double put = K * exp(-r * T) * R::pnorm(-d2, 0.0, 1.0, true, false) - S0 * R::pnorm(-d1, 0.0, 1.0, true, false);
@@ -57,7 +59,7 @@ double rate_impl(double target_date, int days, const DateVector& dates,
       }
     }
 
-    if (current_date < target_date)
+    if (current_date < target_date && (!has_closest || current_date > closest_date))
     {
       closest_date = current_date;
       has_closest = true;
@@ -70,6 +72,10 @@ double rate_impl(double target_date, int days, const DateVector& dates,
     {
       if (double(dates[i]) == closest_date)
       {
+        if (day_vec[i] == days)
+        {
+          return rates[i] / 100;
+        }
         if (day_vec[i] > days && (!has_rate1 || day_vec[i] < days1))
         {
           rate1 = rates[i];
@@ -134,14 +140,13 @@ List OM_IV(NumericVector mnes, NumericVector vol, NumericVector ki)
   // double k = grid[1];
   // double u = pow(1 + k, 1.0 / m);
 
-  //  OTM calls
-  double k_s_max = max(mnes);
-  //  OTM puts
+  // Use the same mean for tied strikes as splinefun, including at the tails.
   double k_s_min = min(mnes);
-  // IV for more OTM puts (min k/s)
-  double iv_max = vol[0];
-  // IV for more OTM calls (max k/s)
-  double iv_min = vol[vol.size() - 1];
+  double k_s_max = max(mnes);
+  NumericVector left_vol = vol[mnes == k_s_min];
+  NumericVector right_vol = vol[mnes == k_s_max];
+  double iv_max = mean(left_vol);
+  double iv_min = mean(right_vol);
 
   // NumericVector mi = Rcpp::wrap(seq(-m, m));
   // NumericVector ki(mi.size());
@@ -152,7 +157,9 @@ List OM_IV(NumericVector mnes, NumericVector vol, NumericVector ki)
   // Using monotone Hermite spline according to the method of Fritsch and Carlson
   Environment stats("package:stats");
   Function splinefun = stats["splinefun"];
-  SEXP currspline = splinefun(Named("x") = mnes, Named("y") = vol, Named("method") = "monoH.FC");
+  Function ties = Environment::base_env()["mean"];
+  SEXP currspline = splinefun(Named("x") = mnes, Named("y") = vol,
+                              Named("method") = "monoH.FC", Named("ties") = ties);
   Function currsplineFunc(currspline);
   
   // Calculate the interpolated/extrapolated IV for these k/s
@@ -192,8 +199,9 @@ DataFrame Moments_Interpol(DataFrame data, IntegerVector grid, std::string versi
   NumericVector mnes = data["mnes"];
   NumericVector vol = data["impl_volatility"];
   
-  IntegerVector idVec = data["id"];
-  int id = idVec[0];
+  // Use R subsetting to preserve character IDs, factors and large numeric IDs.
+  Function subset = Environment::base_env()["["];
+  RObject id = subset(data["id"], 1L);
   DateVector dateVec = data["date"];
   Date date = dateVec[0];
   IntegerVector daysVec = data["days"];

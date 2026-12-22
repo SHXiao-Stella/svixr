@@ -21,22 +21,79 @@ SVIX_cal <- function(option_data, zerodata, filter, grid, version,
     stop("drop_duplicate_mnes must be a single TRUE/FALSE value.")
   }
   
-  # Filter 
-  filter_1 <- filter[1] # 20
-  filter_2 <- filter[2] # 50
-  option_data <- option_data[(option_data$delta >= (-1 * filter_2) & option_data$delta <= (-1 * filter_1)) | (option_data$delta >= filter_1 & option_data$delta <= filter_2), ] # >=-50 <=-20; >=20, <=50
+  if (!is.character(version) || length(version) != 1L ||
+      !version %in% c("SVIX", "LVIX", "VIX", "ALL")) {
+    stop("version must be one of SVIX, LVIX, VIX or ALL.")
+  }
+  if (!is.numeric(grid) || length(grid) != 2L || any(!is.finite(grid)) ||
+      any(grid <= 0 | grid != floor(grid)) ||
+      grid[1] > .Machine$integer.max %/% 2L || grid[2] > .Machine$integer.max) {
+    stop("grid must contain two positive integers within range.")
+  }
+  if (!is.numeric(filter) || length(filter) != 2L || any(!is.finite(filter)) ||
+      filter[1] < 0 || filter[1] > filter[2]) {
+    stop("filter must contain two non-negative bounds in ascending order.")
+  }
+
+  option_cols <- c("id", "date", "days", "mnes", "impl_volatility", "delta")
+  if (!is.data.frame(option_data) || !all(option_cols %in% names(option_data))) {
+    stop("option_data must contain: ", paste(option_cols, collapse = ", "), ".")
+  }
+  if (!is.data.frame(zerodata) || !all(c("date", "days", "rate") %in% names(zerodata))) {
+    stop("zerodata must contain: date, days, rate.")
+  }
+  if (!is.numeric(option_data$delta)) stop("delta must be numeric.")
+
+  # Only carry option columns into the merge. Rates come from zerodata.
+  delta <- abs(option_data$delta)
+  keep <- is.finite(delta) & delta >= filter[1] & delta <= filter[2]
+  option_data <- option_data[keep, option_cols, drop = FALSE]
   option_data$date <- as.Date(option_data$date)
 
-  # Sort the data by mnes
-  option_data <- option_data[order(option_data$id, option_data$date, option_data$mnes), ]
+  if (anyNA(option_data$id) || anyNA(option_data$date)) {
+    stop("Option id and date must not be missing.")
+  }
+  valid_days <- function(x) {
+    is.numeric(x) && all(is.finite(x) & x == floor(x) & x <= .Machine$integer.max)
+  }
+  if (!valid_days(option_data$days) || any(option_data$days <= 0)) {
+    stop("Option days must be positive integers.")
+  }
+  option_data$days <- as.integer(option_data$days)
+  if (!is.numeric(option_data$mnes) || any(!is.finite(option_data$mnes) | option_data$mnes <= 0)) {
+    stop("mnes must be finite and positive.")
+  }
+  iv <- option_data$impl_volatility
+  if (!is.numeric(iv) || any(!is.finite(iv) | iv < 0)) {
+    stop("impl_volatility must be finite and non-negative.")
+  }
 
-  # Still need to think: shoule we delte the same mnes data when Interplate
+  # Use the same measure columns for sparse groups and empty filtered panels.
+  missing_result <- function(rows) {
+    out <- rows[c("id", "date", "days")]
+    measures <- if (version == "ALL") c("svix", "lvix", "vix") else tolower(version)
+    for (v in measures) {
+      cols <- c(v, paste0(v, c("_put", "_call")), paste0("d", v))
+      out[cols] <- list(rep(NA_real_, nrow(out)))
+    }
+    out
+  }
+  if (!nrow(option_data)) return(missing_result(option_data))
 
   zerodata$date <- as.Date(zerodata$date)
+  if (anyNA(zerodata$date) || !valid_days(zerodata$days) || any(zerodata$days < 0) ||
+      !is.numeric(zerodata$rate) || any(!is.finite(zerodata$rate))) {
+    stop("zerodata requires valid dates, non-negative integer days and finite rates.")
+  }
   unique_comb <- unique(option_data[c("date", "days")])
   unique_comb$rate <- rate_batch(unique_comb$date, unique_comb$days, zerodata)
+  # Keep the first input quote for tied strikes even if merge reorders rows.
+  option_data$.row <- seq_len(nrow(option_data))
   option_data <- merge(option_data, unique_comb, by = c("date", "days"))
   rm(unique_comb)
+  option_data <- option_data[order(option_data$id, option_data$date, option_data$days,
+                                   option_data$mnes, option_data$.row), ]
+  option_data$.row <- NULL
 
   groups <- split(
     option_data,
@@ -48,6 +105,9 @@ SVIX_cal <- function(option_data, zerodata, filter, grid, version,
     lapply(groups, function(group) {
       if (drop_duplicate_mnes) {
         group <- group[!duplicated(group$mnes), , drop = FALSE]
+      }
+      if (nrow(group) < 4L || (!drop_duplicate_mnes && length(unique(group$mnes)) < 4L)) {
+        return(missing_result(group[1L, , drop = FALSE]))
       }
       Moments_Interpol(group, grid, version)
     })
